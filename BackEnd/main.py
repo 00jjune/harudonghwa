@@ -18,7 +18,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 TRANSCRIPT_PATH = TEST_TRANSCRIPT_PATH
 HARNESS_PATH = PROJECT_DIR / "harness.txt"
 STORY_PATH = PROJECT_DIR / "story.json"
-INDEX_PATH = PROJECT_DIR / "templates" / "index.html"
+INDEX_PATH = PROJECT_DIR.parent / "Frontend" / "harudonghwa-reader" / "index.html"
 # TTS와 이미지 모듈은 서버 실행 폴더 아래 static에 파일을 저장한다.
 STATIC_DIR = PROJECT_DIR / "static"
 
