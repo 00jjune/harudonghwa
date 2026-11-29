@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+python-multipart
+httpx
+requests
+python-dotenv
+edge-tts
+aiohttp
+deep-translator
+pydub
