@@ -18,12 +18,19 @@ PROJECT_DIR = Path(__file__).resolve().parent
 TRANSCRIPT_PATH = TEST_TRANSCRIPT_PATH
 HARNESS_PATH = PROJECT_DIR / "harness.txt"
 STORY_PATH = PROJECT_DIR / "story.json"
-INDEX_PATH = PROJECT_DIR.parent / "Frontend" / "harudonghwa-reader" / "index.html"
+FRONTEND_DIR = PROJECT_DIR.parent / "FrontEnd" / "harudonghwa-frontend"
+INDEX_PATH = FRONTEND_DIR / "templates" / "index.html"
 # TTS와 이미지 모듈은 서버 실행 폴더 아래 static에 파일을 저장한다.
 STATIC_DIR = PROJECT_DIR / "static"
 
 app = FastAPI(title="하루동화 API")
 STATIC_DIR.mkdir(exist_ok=True)
+app.mount(
+    "/static/app",
+    StaticFiles(directory=FRONTEND_DIR / "static" / "app"),
+    name="frontend-assets",
+)
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 logger = logging.getLogger(__name__)
