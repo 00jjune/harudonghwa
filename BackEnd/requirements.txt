@@ -8,3 +8,4 @@ edge-tts
 aiohttp
 deep-translator
 pydub
+google-genai

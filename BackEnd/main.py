@@ -8,14 +8,15 @@ import logging
 from pathlib import Path
 from threading import Lock
 
+from pydantic import BaseModel
+
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from harudonghwa_LLM import TEST_TRANSCRIPT_PATH, make_story, read_utf8, save_story
+from harudonghwa_LLM import TRANSCRIPT_PATH, make_story, read_utf8, save_story
 
 PROJECT_DIR = Path(__file__).resolve().parent
-TRANSCRIPT_PATH = TEST_TRANSCRIPT_PATH
 HARNESS_PATH = PROJECT_DIR / "harness.txt"
 STORY_PATH = PROJECT_DIR / "story.json"
 FRONTEND_DIR = PROJECT_DIR.parent / "FrontEnd" / "harudonghwa-frontend"
@@ -59,6 +60,15 @@ def create_transcript(audio: UploadFile = File(...)):
     except AudioPipelineError as exc:
         raise HTTPException(422, str(exc)) from exc
 
+@app.post("/api/transcriptions/preview")
+def preview_transcription(audio: UploadFile = File(...)):
+    """아이 대사를 인식한 문장만 반환하고 기존 전사 결과는 유지한다."""
+    from audio_input import AudioPipelineError, process_preview_audio
+
+    try:
+        return process_preview_audio(audio)
+    except AudioPipelineError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 def validate_story(story: object) -> list[dict]:
     """하네스가 요구하는 제목과 네 컷의 형식 및 순서를 확인한다."""
@@ -129,59 +139,6 @@ def update_story_state(**changes) -> None:
         story_state.update(changes)
 
 
-def select_diary_speaker(transcript: dict | str, target_speaker: str | None):
-    """여러 화자 중 보호자가 확인한 아이 화자만 동화 입력으로 사용한다."""
-    if not isinstance(transcript, dict):
-        return transcript
-
-    segments = transcript.get("segments")
-    if not isinstance(segments, list):
-        return transcript
-
-    speakers = sorted(
-        {
-            segment.get("speaker")
-            for segment in segments
-            if isinstance(segment, dict) and isinstance(segment.get("speaker"), str)
-        }
-    )
-    if len(speakers) > 1 and not target_speaker:
-        raise HTTPException(
-            422,
-            {
-                "message": "여러 화자가 감지되었습니다. 아이 화자를 target_speaker로 지정하세요.",
-                "speakers": speakers,
-            },
-        )
-    if target_speaker and target_speaker not in speakers:
-        raise HTTPException(
-            422,
-            {"message": "존재하지 않는 화자입니다.", "speakers": speakers},
-        )
-
-    selected = target_speaker or (speakers[0] if speakers else None)
-    if selected is None:
-        return transcript
-
-    diary_segments = []
-    for segment in segments:
-        if not isinstance(segment, dict) or segment.get("speaker") != selected:
-            continue
-        diary_segment = segment.copy()
-        diary_segment["role"] = "diary"
-        diary_segments.append(diary_segment)
-
-    if not diary_segments:
-        raise HTTPException(422, "선택한 화자의 전사 문장이 없습니다.")
-
-    return {
-        **transcript,
-        "text": " ".join(segment.get("text", "") for segment in diary_segments).strip(),
-        "selected_speaker": selected,
-        "segments": diary_segments,
-    }
-
-
 def run_pipeline(transcript: dict | str) -> None:
     """전사 결과로 Gemma 대본, 낭독, 그림을 만들고 화면에 진행 상태를 제공한다."""
     step = "4컷 대본 생성"
@@ -233,28 +190,48 @@ def index():
         return FileResponse(INDEX_PATH)
     return RedirectResponse("/docs")
 
+class StoryRequest(BaseModel):
+    text: str
 
 @app.post("/api/stories", status_code=202)
-def start_story(background_tasks: BackgroundTasks, target_speaker: str | None = None):
-    """서버에 준비된 transcript.json으로 생성 작업을 시작한다."""
+def start_story(
+    background_tasks: BackgroundTasks,
+    request: StoryRequest | None = None,
+):
+    """보호자가 확인한 문장 또는 서버의 전사 결과로 동화 생성을 시작한다."""
     with state_lock:
         if story_state["status"] in RUNNING_STATUSES:
             raise HTTPException(409, "동화를 생성 중입니다.")
 
-        # /api/transcripts에서 저장한 STT 결과를 읽어 동화 생성에 사용한다.
-        try:
-            transcript = json.loads(read_utf8(TRANSCRIPT_PATH))
-        except FileNotFoundError as exc:
-            raise HTTPException(404, "서버에 transcript.json이 없습니다.") from exc
-        except ValueError as exc:
-            raise HTTPException(422, "transcript.json의 JSON 형식과 인코딩을 확인하세요.") from exc
-        if not isinstance(transcript, (dict, str)) or not transcript:
-            raise HTTPException(422, "transcript.json에 전사 객체 또는 문장이 필요합니다.")
-        transcript = select_diary_speaker(transcript, target_speaker)
+        if request is not None:
+            # 보호자가 화면에서 수정하고 확정한 전체 문장
+            transcript = request.text.strip()
+            if not transcript:
+                raise HTTPException(422, "동화로 만들 문장을 입력하세요.")
+        else:
+            # 기존 서버 샘플 테스트용
+            try:
+                transcript = json.loads(read_utf8(TRANSCRIPT_PATH))
+            except FileNotFoundError as exc:
+                raise HTTPException(404, "서버에 transcript.json이 없습니다.") from exc
+            except ValueError as exc:
+                raise HTTPException(
+                    422, "transcript.json의 JSON 형식과 인코딩을 확인하세요."
+                ) from exc
+
+            if not isinstance(transcript, (dict, str)) or not transcript:
+                raise HTTPException(
+                    422, "transcript.json에 전사 객체 또는 문장이 필요합니다."
+                )
 
         story_state.update(
-            status="generating_story", story=None, audio_url=None, image_urls=None, error=None
+            status="generating_story",
+            story=None,
+            audio_url=None,
+            image_urls=None,
+            error=None,
         )
+
     background_tasks.add_task(run_pipeline, transcript)
     return {"status": "generating_story"}
 

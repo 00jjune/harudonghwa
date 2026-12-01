@@ -18,7 +18,10 @@ PROCESSED_DIR = DATA_DIR / "processed"
 TRANSCRIPT_PATH = PROJECT_DIR / "transcript.json"
 
 # STT 서버가 지원하는 형식과 브라우저 업로드 형식을 함께 허용합니다.
-ALLOWED_SUFFIXES = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".webm"}
+ALLOWED_SUFFIXES = {
+    ".wav", ".mp3", ".m4a", ".flac",
+    ".ogg", ".webm", ".mp4", ".aac",
+}
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 DEFAULT_STT_API_URL = "https://work.soundmind.life:9000/runtime/v1/luxops/stt"
 
@@ -88,7 +91,12 @@ def preprocess_audio(source: Path) -> Path:
     return destination
 
 
-def call_stt(audio_path: Path) -> dict:
+def call_stt(
+    audio_path: Path,
+    *,
+    timestamps: bool = True,
+    enable_diarization: bool = True,
+) -> dict:
     # 교수님이 제공한 Runtime REST API로 STT와 화자 분리를 함께 요청합니다.
     api_url = os.getenv("STT_API_URL", DEFAULT_STT_API_URL).strip()
     api_key = os.getenv("VOICEAI_API_KEY", "").strip()
@@ -97,11 +105,12 @@ def call_stt(audio_path: Path) -> dict:
 
     headers = {"Authorization": f"Bearer {api_key}"}
     params = {
-        "language": "ko",
-        "silence_threshold": 800,
-        "timestamps": "true",
-        "enable_diarization": "true",
+    "language": "ko",
+    "silence_threshold": 800,
+    "timestamps": str(timestamps).lower(),
+    "enable_diarization": str(enable_diarization).lower(),
     }
+
 
     # 내부 CA 개발 환경에서는 TLS 검증을 끌 수 있습니다.
     # 운영 환경에서는 STT_CA_BUNDLE에 CA 인증서 경로를 지정합니다.
@@ -251,3 +260,26 @@ def process_uploaded_audio(upload: UploadFile) -> dict:
     transcript = build_transcript(stt_result, upload.filename)
     save_transcript(transcript)
     return transcript
+
+def process_preview_audio(upload: UploadFile) -> dict:
+    # 아이 대사만 인식하고 기존 transcript.json은 변경하지 않습니다.
+    source_path = save_upload(upload)
+    processed_path = None
+
+    try:
+        processed_path = preprocess_audio(source_path)
+        result = call_stt(
+            processed_path,
+            timestamps=False,
+            enable_diarization=False,
+        )
+        text = result["text"].strip()
+
+        if not text:
+            raise AudioPipelineError("아이 대사를 인식하지 못했습니다.")
+
+        return {"text": text}
+    finally:
+        source_path.unlink(missing_ok=True)
+        if processed_path is not None:
+            processed_path.unlink(missing_ok=True)
