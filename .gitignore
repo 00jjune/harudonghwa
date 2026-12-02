@@ -25,8 +25,13 @@ node_modules/
 # 로그
 *.log
 
-data/uploads/
-data/processed/
-static/audio/
-static/images/
-story.json
+# 사용자 음성 및 전처리 결과
+Backend/data/uploads/
+Backend/data/processed/
+
+# 자동 생성된 음성 및 이미지
+Backend/static/audio/
+Backend/static/images/
+
+# 자동 생성된 동화 대본
+Backend/story.json
