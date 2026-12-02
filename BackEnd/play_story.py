@@ -3,10 +3,20 @@ import os
 import json
 import hashlib
 import asyncio
+import logging
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
 import edge_tts
+from aiohttp import WSServerHandshakeError
+
+logger = logging.getLogger(__name__)
 
 AUDIO_DIR = "static/audio"
 VOICE = "ko-KR-SunHiNeural"
+MAX_TTS_ATTEMPTS = 3
 
 # edge-tts 출력 규격(24kHz, 48kbps, mono)과 같은 무음 MP3 프레임 (144바이트 = 24ms)
 SILENT_FRAME = bytes([0xFF, 0xF3, 0x64, 0xC0]) + bytes(140)
@@ -21,6 +31,22 @@ def get_hash(text: str) -> str:
 def make_silence(seconds: float) -> bytes:
     """지정한 길이(초)만큼의 무음 MP3 바이트 생성"""
     return SILENT_FRAME * max(1, round(seconds / FRAME_SEC))
+
+# 오류발생시 재시도 요청 딜레이
+def _retry_delay(error: WSServerHandshakeError, attempt: int) -> float:
+    delay = float(2 ** attempt)
+    retry_after = (error.headers or {}).get("Retry-After", "").strip()
+    if not retry_after:
+        return delay
+    if retry_after.isdecimal():
+        return max(delay, float(retry_after))
+    try:
+        retry_at = parsedate_to_datetime(retry_after)
+    except (ValueError, OverflowError):
+        return delay
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    return max(delay, (retry_at - datetime.now(timezone.utc)).total_seconds())
 
 
 async def generate_single_line(text: str, role: str, protagonist_mode: bool, idx: int) -> str:
@@ -39,22 +65,43 @@ async def generate_single_line(text: str, role: str, protagonist_mode: bool, idx
     pitch = "+80Hz" if is_kid_voice else "+0Hz"
     rate = "+5%" if is_kid_voice else "-5%"
 
-    communicate = edge_tts.Communicate(text=text, voice=VOICE, pitch=pitch, rate=rate)
-    await communicate.save(save_path)
-    return save_path
+    # 합성이 끝난 파일만 캐시에 남깁니다.
+    with NamedTemporaryFile(dir=AUDIO_DIR, suffix=".mp3", delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+    try:
+        for attempt in range(1, MAX_TTS_ATTEMPTS + 1):
+            communicate = edge_tts.Communicate(text=text, voice=VOICE, pitch=pitch, rate=rate)
+            try:
+                await communicate.save(str(temporary_path))
+            except WSServerHandshakeError as exc:
+                if exc.status != 429 or attempt == MAX_TTS_ATTEMPTS:
+                    raise
+                delay = _retry_delay(exc, attempt)
+                logger.warning(
+                    "Edge TTS 요청 제한(429), %d번째 대사를 %.1f초 후 재시도합니다.",
+                    idx + 1,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+            else:
+                temporary_path.replace(save_path)
+                return save_path
+    finally:
+        temporary_path.unlink(missing_ok=True)
 
 
-async def generate_story_tts(script_list: list, protagonist_mode: bool = True) -> list:
-    tasks = [
-        generate_single_line(
+# 모든 대사를 한번에 처리하지 말고 한 대사씩 처리하도록 수정
+async def generate_story_tts(script_list: list, protagonist_mode: bool = True) -> list: 
+    line_paths = []
+    for idx, item in enumerate(script_list):
+        path = await generate_single_line(
             text=item.get("text", ""),
             role=item.get("role", "narrator"),
             protagonist_mode=protagonist_mode,
             idx=idx
         )
-        for idx, item in enumerate(script_list)
-    ]
-    return await asyncio.gather(*tasks)
+        line_paths.append(path)
+    return line_paths
 
 
 def play_story(script_json, protagonist_mode: bool = True):
