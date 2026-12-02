@@ -140,7 +140,7 @@ def update_story_state(**changes) -> None:
 
 
 def run_pipeline(transcript: dict | str) -> None:
-    """전사 결과로 Gemma 대본, 낭독, 그림을 만들고 화면에 진행 상태를 제공한다."""
+    """전사 결과로 LLM 대본, 낭독, 그림을 만들고 화면에 진행 상태를 제공한다."""
     step = "4컷 대본 생성"
     try:
         story = make_story(transcript, harness_path=HARNESS_PATH)

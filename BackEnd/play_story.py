@@ -14,7 +14,9 @@ from aiohttp import WSServerHandshakeError
 
 logger = logging.getLogger(__name__)
 
-AUDIO_DIR = "static/audio"
+# 오디오 경로 수정
+AUDIO_DIR = Path(__file__).resolve().parent / "static" / "audio"
+AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 VOICE = "ko-KR-SunHiNeural"
 MAX_TTS_ATTEMPTS = 3
 
@@ -127,7 +129,8 @@ def play_story(script_json, protagonist_mode: bool = True):
 
     return {
         "full_text": full_text,
-        "audio_url": f"/{merged_audio_path}"
+        # 경로 수정
+        "audio_url": f"/static/audio/{Path(merged_audio_path).name}"
     }
 
 

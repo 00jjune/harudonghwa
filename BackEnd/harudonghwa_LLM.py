@@ -15,12 +15,11 @@ from google.genai import types, errors
 SCRIPT_DIR = Path(__file__).resolve().parent
 load_dotenv(SCRIPT_DIR / ".env", override=True)
 
-# DEFAULT_BASE_URL = "http://work.soundmind.life:9020/v1"
-# DEFAULT_MODEL_ID = "gemma-4-12b-it"
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_HARNESS = SCRIPT_DIR / "harness.txt"
 
-# 실제 테스트할 때 서버에 저장한 Whisper 전사 JSON의 절대 경로로 바꾼다.
+
 TRANSCRIPT_PATH = SCRIPT_DIR / "transcript.json"
 STORY_OUTPUT_PATH = Path("story.json")
 
@@ -124,11 +123,11 @@ def save_story(path, output):
             temporary_path.unlink(missing_ok=True)
 
 
-# GEMMA_API_KEY를 설정한 뒤 python test_gemma.py로 실행한다.
+
 def main() -> int:
     api_key = os.getenv("API_KEY", "").strip()
     if not api_key:
-        print("GEMMA_API_KEY에 배정받은 팀 API 키를 설정하세요.", file=sys.stderr)
+        print(".env파일에 API_KEY를 설정하세요.", file=sys.stderr)
         return 1
 
     try:
@@ -148,7 +147,7 @@ def main() -> int:
         save_story(output_path, output)
         print(output)
     except (RequestError, TimeoutError) as exc:
-        print(f"Gemini API 연결 실패 또는 시간 초과. {exc}", file=sys.stderr)
+        print(f"LLM API 연결 실패 또는 시간 초과. {exc}", file=sys.stderr)
         return 1
     except OSError as exc:
         print(f"파일 읽기 또는 저장 실패. {exc}", file=sys.stderr)
