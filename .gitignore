@@ -24,3 +24,9 @@ node_modules/
 
 # 로그
 *.log
+
+data/uploads/
+data/processed/
+static/audio/
+static/images/
+story.json
