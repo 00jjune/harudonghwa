@@ -1,0 +1,85 @@
+name: Deploy Harudonghwa to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Build Pages preview
+        run: |
+          python3 - <<'PY'
+          import shutil
+          from pathlib import Path
+
+          frontend = Path("FrontEnd/harudonghwa-frontend")
+          site = Path("_site")
+          assets = site / "static" / "app"
+
+          shutil.copytree(frontend / "static" / "app", assets,
+                          ignore=shutil.ignore_patterns(".DS_Store"))
+
+          def adapt(text):
+              return text.replace("/static/app/", "./static/app/").replace(".mjs", ".js")
+
+          html = adapt((frontend / "templates" / "index.html").read_text(encoding="utf-8"))
+          html = html.replace("연결 확인 중</span>", "화면 미리보기</span>")
+          (site / "index.html").write_text(html, encoding="utf-8")
+
+          for module in assets.glob("*.mjs"):
+              module.with_suffix(".js").write_text(adapt(module.read_text(encoding="utf-8")), encoding="utf-8")
+              module.unlink()
+
+          preview_api = """\
+          async function requireStoryServer() {
+            throw new Error('이 페이지는 화면 미리보기용이에요. 실제 동화 제작은 하루동화 서버에서 이용할 수 있어요.');
+          }
+
+          export {
+            requireStoryServer as transcribe,
+            requireStoryServer as previewTranscription,
+            requireStoryServer as createStory,
+            requireStoryServer as currentStory,
+          };
+
+          export async function sampleTranscript() {
+            const response = await fetch(new URL('./team-transcript.json', import.meta.url));
+            if (!response.ok) throw new Error('팀 샘플 글을 불러오지 못했어요.');
+            const { text } = await response.json();
+            if (typeof text !== 'string' || !text.trim()) throw new Error('팀 샘플 글이 비어 있어요.');
+            return text.trim();
+          }
+          """
+          (assets / "api.js").write_text(preview_api, encoding="utf-8")
+          (site / ".nojekyll").touch()
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
