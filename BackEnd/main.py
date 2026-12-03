@@ -164,11 +164,34 @@ def run_pipeline(transcript: dict | str) -> None:
 
         cuts = [scene["text"].strip() for scene in scenes]
         if tts_lines is None:
-            tts_lines = [{"text": text, "role": "narrator"} for text in cuts]
-        audio = play_story(tts_lines)
+            lines_by_scene = [
+                [{"speaker": scene["speaker"], "role": "narrator", "text": text}]
+                for scene, text in zip(scenes, cuts, strict=True)
+            ]
+            tts_lines = [lines[0] for lines in lines_by_scene]
+        else:
+            lines_by_scene = [scene["lines"] for scene in scenes]
 
+        audio = play_story(tts_lines)
+        line_audio_urls = audio["line_audio_urls"]
+        if len(line_audio_urls) != len(tts_lines):
+            raise ValueError("대사 수와 음성 파일 수가 일치하지 않습니다.")
+
+        urls = iter(line_audio_urls)
+        scenes_with_audio = []
+        for scene, lines in zip(scenes, lines_by_scene, strict=True):
+            audio_segments = [
+                {**line, "audio_url": next(urls)} for line in lines
+            ]
+            scenes_with_audio.append({**scene, "audio_segments": audio_segments})
+
+        story = {**story, "scenes": scenes_with_audio}
         step = "그림 생성"
-        update_story_state(status="generating_images", audio_url=audio["audio_url"])
+        update_story_state(
+            status="generating_images",
+            audio_url=audio["audio_url"],
+            story=story,
+        )
         from image_generator_2 import generate_4_images
 
         image_urls = asyncio.run(generate_4_images(cuts))

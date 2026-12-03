@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 AUDIO_DIR = Path(__file__).resolve().parent / "static" / "audio"
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 VOICE = "ko-KR-SunHiNeural"
-MAX_TTS_ATTEMPTS = 3
+MAX_TTS_ATTEMPTS = 5
+TTS_REQUEST_INTERVAL = 0.8
 
 # edge-tts 출력 규격(24kHz, 48kbps, mono)과 같은 무음 MP3 프레임 (144바이트 = 24ms)
 SILENT_FRAME = bytes([0xFF, 0xF3, 0x64, 0xC0]) + bytes(140)
@@ -51,7 +52,7 @@ def _retry_delay(error: WSServerHandshakeError, attempt: int) -> float:
     return max(delay, (retry_at - datetime.now(timezone.utc)).total_seconds())
 
 
-async def generate_single_line(text: str, role: str, protagonist_mode: bool, idx: int) -> str:
+async def generate_single_line(text: str, role: str, protagonist_mode: bool, idx: int, *, pause_after_request:bool=False) -> str:
     os.makedirs(AUDIO_DIR, exist_ok=True)
     # 주인공 대사는 모드와 상관없이 항상 아기 목소리로 생성
     # (주인공 모드 ON이면 이후 합칠 때 무음으로 대체되고, 길이 계산에만 쓰임)
@@ -87,20 +88,23 @@ async def generate_single_line(text: str, role: str, protagonist_mode: bool, idx
                 await asyncio.sleep(delay)
             else:
                 temporary_path.replace(save_path)
+                if pause_after_request:
+                    await asyncio.sleep(TTS_REQUEST_INTERVAL)
                 return save_path
     finally:
         temporary_path.unlink(missing_ok=True)
 
 
 # 모든 대사를 한번에 처리하지 말고 한 대사씩 처리하도록 수정
-async def generate_story_tts(script_list: list, protagonist_mode: bool = True) -> list: 
+async def generate_story_tts(script_list: list, protagonist_mode: bool = True) -> list:
     line_paths = []
     for idx, item in enumerate(script_list):
         path = await generate_single_line(
             text=item.get("text", ""),
             role=item.get("role", "narrator"),
             protagonist_mode=protagonist_mode,
-            idx=idx
+            idx=idx,
+            pause_after_request=idx < len(script_list) - 1,
         )
         line_paths.append(path)
     return line_paths
@@ -129,8 +133,11 @@ def play_story(script_json, protagonist_mode: bool = True):
 
     return {
         "full_text": full_text,
-        # 경로 수정
-        "audio_url": f"/static/audio/{Path(merged_audio_path).name}"
+        "audio_url": f"/static/audio/{Path(merged_audio_path).name}",
+        "line_audio_urls": [
+            f"/static/audio/{Path(path).name}"
+            for path in line_paths
+        ],
     }
 
 
