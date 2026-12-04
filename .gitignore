@@ -26,12 +26,13 @@ node_modules/
 *.log
 
 # 사용자 음성 및 전처리 결과
-Backend/data/uploads/
-Backend/data/processed/
+BackEnd/data/uploads/
+BackEnd/data/processed/
 
 # 자동 생성된 음성 및 이미지
-Backend/static/audio/
-Backend/static/images/
+/BackEnd/static/audio/
+/BackEnd/static/images/
 
 # 자동 생성된 동화 대본
-Backend/story.json
+BackEnd/story.json
+/BackEnd/data/saved_stories/

@@ -98,7 +98,7 @@ def call_stt(
     enable_diarization: bool = True,
 ) -> dict:
     # 교수님이 제공한 Runtime REST API로 STT와 화자 분리를 함께 요청합니다.
-    api_url = os.getenv("STT_API_URL", DEFAULT_STT_API_URL).strip()
+    api_url = os.getenv("STT_API_URL", "").strip() or DEFAULT_STT_API_URL
     api_key = os.getenv("VOICEAI_API_KEY", "").strip()
     if not api_key:
         raise AudioPipelineError("VOICEAI_API_KEY가 설정되지 않았습니다.")

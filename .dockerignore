@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!BackEnd/
+!BackEnd/*.py
+!BackEnd/harness.txt
+!BackEnd/requirements.txt
+!FrontEnd/
+!FrontEnd/harudonghwa-frontend/
+!FrontEnd/harudonghwa-frontend/templates/
+!FrontEnd/harudonghwa-frontend/templates/**
+!FrontEnd/harudonghwa-frontend/static/
+!FrontEnd/harudonghwa-frontend/static/**
+**/.env
+**/.env.*

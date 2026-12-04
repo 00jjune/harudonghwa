@@ -15,10 +15,12 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from harudonghwa_LLM import TRANSCRIPT_PATH, make_story, read_utf8, save_story
+from saved_stories import archive_story, delete_saved_story, list_saved_stories, load_saved_story
 
 PROJECT_DIR = Path(__file__).resolve().parent
 HARNESS_PATH = PROJECT_DIR / "harness.txt"
 STORY_PATH = PROJECT_DIR / "story.json"
+SAVED_STORIES_DIR = PROJECT_DIR / "data" / "saved_stories"
 FRONTEND_DIR = PROJECT_DIR.parent / "FrontEnd" / "harudonghwa-frontend"
 INDEX_PATH = FRONTEND_DIR / "templates" / "index.html"
 # TTS와 이미지 모듈은 서버 실행 폴더 아래 static에 파일을 저장한다.
@@ -195,8 +197,15 @@ def run_pipeline(transcript: dict | str) -> None:
         from image_generator_2 import generate_4_images
 
         image_urls = asyncio.run(generate_4_images(cuts))
-        status = "partial" if None in image_urls else "completed"
-        update_story_state(status=status, image_urls=image_urls)
+        if len(image_urls) != 4 or None in image_urls:
+            update_story_state(status="partial", image_urls=image_urls)
+            return
+
+        step = "동화 저장"
+        archive_story(
+            SAVED_STORIES_DIR, STATIC_DIR, story, image_urls, audio["audio_url"]
+        )
+        update_story_state(status="completed", image_urls=image_urls)
     except Exception as exc:
         logger.exception("%s 실패", step)
         if step == "4컷 대본 생성" and isinstance(exc, ValueError):
@@ -265,6 +274,29 @@ def get_current_story(response: Response):
     response.headers["Cache-Control"] = "no-store"
     with state_lock:
         return story_state.copy()
+
+
+@app.get("/api/stories/saved")
+def get_saved_stories(response: Response):
+    """완성된 동화의 목록을 최신순으로 반환한다."""
+    response.headers["Cache-Control"] = "no-store"
+    return list_saved_stories(SAVED_STORIES_DIR)
+
+
+@app.get("/api/stories/saved/{story_id}")
+def get_saved_story(story_id: str):
+    """저장된 한 동화의 대본과 미디어 주소를 반환한다."""
+    story = load_saved_story(SAVED_STORIES_DIR, story_id)
+    if story is None:
+        raise HTTPException(404, "저장된 동화를 찾을 수 없습니다.")
+    return story
+
+
+@app.delete("/api/stories/saved/{story_id}", status_code=204)
+def remove_saved_story(story_id: str):
+    """선택한 동화의 기록과 전용 그림·음성을 삭제한다."""
+    if not delete_saved_story(SAVED_STORIES_DIR, STATIC_DIR, story_id):
+        raise HTTPException(404, "저장된 동화를 찾을 수 없습니다.")
 
 
 if __name__ == "__main__":
