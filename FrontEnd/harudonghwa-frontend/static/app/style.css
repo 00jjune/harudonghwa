@@ -885,3 +885,14 @@ dialog h2 { font-size:23px; }
 #view-review > .actions > button { flex:0 1 auto; max-width:100%; }
 #view-review > .small { text-align:center; }
 #view-review > .heading p br { display:initial; }
+
+
+
+/* 모든 팝업: 중앙의 주 버튼 위, 작은 보조 버튼 아래 */
+dialog > .actions { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; width:100%; margin:26px auto 0; }
+#confirm-create, #cancel-discard, #confirm-delete-story, #close-help { flex:none; width:240px; max-width:100%; min-width:0; min-height:48px; padding:11px 20px; margin:0; background:var(--accent); border:1px solid var(--accent); border-radius:var(--radius-small); color:var(--on-accent); font-size:15px; font-weight:500; text-align:center; justify-content:center; }
+#confirm-create:hover:not(:disabled), #cancel-discard:hover:not(:disabled), #close-help:hover:not(:disabled) { border-color:var(--accent-ink); }
+#confirm-delete-story { background:var(--correction); border-color:var(--correction); color:var(--white); }
+#confirm-delete-story:hover:not(:disabled) { background:var(--ink); border-color:var(--ink); }
+#cancel-create, #confirm-discard, #cancel-delete-story { flex:none; width:auto; min-width:0; min-height:40px; padding:6px 18px; margin:0; background:transparent; border:0; border-radius:var(--radius-small); color:var(--muted); font-size:14px; font-weight:400; text-align:center; }
+#cancel-create:hover:not(:disabled), #confirm-discard:hover:not(:disabled), #cancel-delete-story:hover:not(:disabled) { color:var(--ink); text-decoration:underline; text-underline-offset:4px; }

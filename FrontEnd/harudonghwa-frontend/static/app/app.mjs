@@ -1,17 +1,17 @@
-import * as api from './api.mjs?v=20261209-cream-rose-1';
+import * as api from './api.mjs?v=20261210-sample-1';
 import {pipelineBook,safeMedia} from './book-adapter.mjs?v=20261209-cream-rose-1';
-import {Reader} from './reader.mjs?v=20261209-cream-rose-1';
+import {Reader} from './reader.mjs?v=20261210-single-player-1';
 import {SavedLibrary} from './library.mjs?v=20261209-cream-rose-1';
 const $=id=>document.getElementById(id),views=['home','library','record','review','generating','complete','reader'];
 let view='home',currentBook=null,jobVersion=0,captureVersion=0,captureState='ready',inputSource='record',recorder=null,stream=null,recordedFile=null,audioUrl=null,time=0,started=0,timer=null;
-let navigationTarget='record',readerOrigin='complete';
+let navigationTarget='record',readerOrigin='complete',usingTeamSample=false;
 const clock=n=>`${String(Math.floor(n/60)).padStart(2,'0')}:${String(Math.floor(n%60)).padStart(2,'0')}`;
 function show(name){view=name;$('view-home').parentElement.classList.toggle('home-active',name==='home');for(const v of views)$(`view-${v}`).hidden=v!==name;$('steps').hidden=['home','library','reader'].includes(name);$('nav-library').setAttribute('aria-current',name==='library'?'page':'false');$('nav-create').setAttribute('aria-current',['record','review','generating','complete'].includes(name)?'page':'false');document.querySelectorAll('[data-step]').forEach(n=>n.classList.toggle('active',n.dataset.step===(['complete','reader'].includes(name)?'generating':name)));$('recorded-audio').pause();$('review-audio').pause();window.scrollTo({top:0,behavior:'auto'});}
 function toast(text){$('toast').textContent=text;$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,4500);}
-function message(id,text){$(id).textContent=text;$(id).hidden=!text;if(id==='capture-error'){$('capture-recovery').hidden=!text;$('capture-retry').textContent=recordedFile?'다시 시도':'다시 녹음하기';}}
+function message(id,text,allowSample=false){$(id).textContent=text;$(id).hidden=!text;if(id==='capture-error'){$('capture-recovery').hidden=!text;$('capture-retry').textContent=recordedFile?'다시 시도':'다시 녹음하기';$('load-team-sample').hidden=!(text&&allowSample&&recordedFile);}}
 function textChanged(){$('char-count').textContent=`${$('transcript').value.length.toLocaleString()} / 12,000`;$('create-story').disabled=!$('transcript').value.trim();}
 function stopTracks(){stream?.getTracks().forEach(t=>t.stop());stream=null;clearInterval(timer);timer=null;}
-function discardCapture(){captureVersion++;if(recorder&&['recording','paused'].includes(recorder.state)){recorder.onstop=null;recorder.stop();}stopTracks();recorder=null;recordedFile=null;if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=null;for(const id of ['recorded-audio','review-audio']){$(id).pause();$(id).removeAttribute('src');}time=0;$('recorded-audio').onloadedmetadata=null;captureState='ready';captureUI();}
+function discardCapture(){usingTeamSample=false;$('load-team-sample').hidden=true;captureVersion++;if(recorder&&['recording','paused'].includes(recorder.state)){recorder.onstop=null;recorder.stop();}stopTracks();recorder=null;recordedFile=null;if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=null;for(const id of ['recorded-audio','review-audio']){$(id).pause();$(id).removeAttribute('src');}time=0;$('recorded-audio').onloadedmetadata=null;captureState='ready';captureUI();}
 function captureUI(){
   const choosing=captureState==='ready',recording=['recording','paused'].includes(captureState),processing=captureState==='processing';
   $('view-record').dataset.choosing=String(choosing);$('input-choices').hidden=!choosing;$('capture-panel').hidden=choosing;$('capture-panel').dataset.source=inputSource;$('capture-panel').dataset.state=captureState;
@@ -31,8 +31,8 @@ function captureUI(){
   $('capture-status').textContent={ready:'입력 방법을 선택해주세요.',recording:'녹음 중 · 아이의 목소리를 담고 있어요',paused:'녹음을 잠시 멈췄어요.',recorded:inputSource==='file'?'음성 파일을 불러왔어요. 내용을 다시 들어보세요.':'녹음이 완료됐어요. 다시 들어볼 수 있어요.',processing:'음성을 글로 옮기고 있어요. 잠시만 기다려주세요.'}[captureState];
 }
 async function startCapture(){if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){message('capture-error','이 브라우저에서는 녹음을 사용할 수 없어요. 녹음 파일을 가져와주세요.');return;}discardCapture();inputSource='record';const own=++captureVersion;message('capture-error','');try{const s=await navigator.mediaDevices.getUserMedia({audio:true});if(own!==captureVersion){s.getTracks().forEach(t=>t.stop());return;}stream=s;const chunks=[];recorder=new MediaRecorder(s);const r=recorder;r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};r.onstop=()=>{stopTracks();if(own!==captureVersion)return;const mime=r.mimeType||'audio/webm',ext=mime.includes('mp4')?'m4a':mime.includes('ogg')?'ogg':'webm';recordedFile=new File(chunks,`recording.${ext}`,{type:mime});if(recordedFile.size>20*1024*1024){discardCapture();message('capture-error','파일이 20MB를 넘었어요. 조금 짧게 녹음해주세요.');return;}audioUrl=URL.createObjectURL(recordedFile);$('recorded-audio').src=audioUrl;$('review-audio').src=audioUrl;captureState='recorded';captureUI();};r.start();time=0;started=performance.now();captureState='recording';timer=setInterval(()=>{if(captureState==='recording')$('timer').textContent=clock(time+(performance.now()-started)/1000);},250);captureUI();}catch{stopTracks();captureState='ready';captureUI();message('capture-error','녹음하려면 마이크 사용을 허용해주세요.');}}
-async function toTranscript(){if(!recordedFile)return;message('capture-error','');const own=++captureVersion;captureState='processing';captureUI();try{const text=await api.transcribe(recordedFile);if(own!==captureVersion)return;$('transcript').value=text;$('transcript-source').textContent=(inputSource==='file'?'불러온 음성 파일':'직접 녹음한 이야기')+'의 인식 결과 · 이름과 사건을 확인해주세요.';message('review-message','');openReview();}catch(e){if(own!==captureVersion)return;message('capture-error','녹음 내용을 글로 옮기지 못했어요.');}finally{if(own===captureVersion){captureState='recorded';captureUI();}}}
-function openReview(){$('review-audio-wrap').hidden=!audioUrl;textChanged();show('review');$('transcript').focus();}
+async function toTranscript(){if(!recordedFile)return;message('capture-error','');const own=++captureVersion;captureState='processing';captureUI();try{const text=await api.transcribe(recordedFile);if(own!==captureVersion)return;usingTeamSample=false;$('transcript').value=text;$('transcript-source').textContent=(inputSource==='file'?'불러온 음성 파일':'직접 녹음한 이야기')+'의 인식 결과 · 이름과 사건을 확인해주세요.';message('review-message','');openReview();}catch(e){if(own!==captureVersion)return;message('capture-error','녹음 내용을 글로 옮기지 못했어요.',true);}finally{if(own===captureVersion){captureState='recorded';captureUI();}}}
+function openReview(){$('review-audio-wrap').hidden=usingTeamSample||!audioUrl;$('transcript-label').textContent=usingTeamSample?'이야기':'인식된 이야기';textChanged();show('review');$('transcript').focus();}
 $('start-record').onclick=()=>startCapture();
 $('change-source').onclick=()=>{if(captureState==='processing')return;discardCapture();message('capture-error','');};
 $('record-action').onclick=()=>{if(captureState==='ready')startCapture();else if(['recording','paused'].includes(captureState)){if(captureState==='recording')time+=(performance.now()-started)/1000;recorder.stop();}else if(captureState==='recorded')toTranscript();};
@@ -59,6 +59,31 @@ $('cancel-discard').onclick=()=>$('discard-dialog').close();
 $('confirm-discard').onclick=()=>{$('discard-dialog').close();finishNavigation(navigationTarget);};
 $('create-story').onclick=()=>{if($('transcript').value.trim())$('confirm-dialog').showModal();};$('cancel-create').onclick=()=>$('confirm-dialog').close();$('confirm-create').onclick=()=>{$('confirm-dialog').close();if(view!=='generating')generate();};$('back-review').onclick=()=>show('review');$('retry-generate').onclick=()=>generate();
 $('capture-retry').onclick=()=>{message('capture-error','');if(recordedFile)toTranscript();else startCapture();};$('capture-other-file').onclick=()=>$('audio-file').click();
+
+async function loadTeamSample() {
+  const button = $('load-team-sample');
+  if (button.disabled || button.hidden || !recordedFile || view !== 'record') return;
+  const own = ++captureVersion;
+  button.disabled = true;
+  button.textContent = '샘플 불러오는 중…';
+  try {
+    const text = await api.loadTeamSampleText();
+    if (own !== captureVersion || view !== 'record') return;
+    usingTeamSample = true;
+    $('transcript').value = text;
+    $('transcript-source').textContent = '팀 샘플';
+    message('capture-error', '');
+    message('review-message', '');
+    openReview();
+  } catch (error) {
+    if (own === captureVersion && view === 'record') message('capture-error', '샘플을 불러오지 못했어요. 다시 시도해주세요.', true);
+  } finally {
+    button.disabled = false;
+    button.textContent = '팀 샘플 전사 불러오기';
+  }
+}
+$('load-team-sample').onclick = loadTeamSample;
+
 const stages=['generating_story','generating_audio','generating_images'];function generationStart(){show('generating');$('generation-title').textContent='동화를 만들고 있어요';$('generation-note').textContent='창을 열어둔 채 조금만 기다려주세요.';message('generation-error','');$('generation-recovery').hidden=true;$('image-slots').replaceChildren(...Array.from({length:4},(_,i)=>{const slot=document.createElement('div');slot.className='image-slot';slot.textContent=`${i+1}쪽`;return slot;}));}
 function stage(s){const active=stages.indexOf(s);document.querySelectorAll('#generation-steps li').forEach((n,i)=>{n.classList.toggle('current',i===active);n.classList.toggle('done',i<active);n.querySelector('em').textContent=i<active?'완료':i===active?'진행 중':'대기';});$('generation-description').textContent=s==='generating_images'?'장면마다 그림을 만들고 있어요. 조금 오래 걸릴 수 있어요.':s==='generating_audio'?'이야기를 읽어줄 목소리를 준비하고 있어요.':'확인한 이야기를 네 장면으로 구성하고 있어요.';}
 function imageSlots(urls,atlas=false){$('image-slots').replaceChildren(...Array.from({length:4},(_,i)=>{const slot=document.createElement('div');slot.className='image-slot';const url=safeMedia(urls?.[i]);if(url){const img=document.createElement('img');img.src=url;img.alt=`${i+1}쪽 생성된 그림`;img.onerror=()=>{slot.textContent=`${i+1}쪽 그림 대기`;};if(atlas){slot.style.position='relative';Object.assign(img.style,{position:'absolute',width:'200%',height:'200%',left:`-${(i%2)*100}%`,top:`-${Math.floor(i/2)*100}%`});}slot.append(img);}else slot.textContent=`${i+1}쪽`;return slot;}));}
