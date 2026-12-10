@@ -66,6 +66,8 @@ export async function deleteSavedStory(id){
 
 // 팀 샘플은 정적 파일로 제공하므로 STT 서버가 꺼져 있어도 읽을 수 있습니다.
 export async function loadTeamSampleText() {
-  const story = await request(new URL('./sample-story.json', import.meta.url));
-  return sampleStoryText(story);
+  const transcript = await request(
+    new URL('./sample-transcript.json', import.meta.url)
+  );
+  return recognizedText(transcript);
 }
