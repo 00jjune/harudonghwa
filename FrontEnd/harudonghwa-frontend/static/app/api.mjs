@@ -1,3 +1,4 @@
+import {sampleStoryText} from './sample-story.mjs?v=20261210-sample-1';
 // 같은 서버의 API를 사용합니다. 백엔드 파일과 비밀키는 이 프론트에서 변경하지 않습니다.
 // 선택 사항: 다른 서버 연결이 필요하면 window.HARU_ADAPTERS로 함수를 주입할 수 있습니다.
 export class ApiError extends Error {
@@ -61,4 +62,10 @@ export async function deleteSavedStory(id){
   const path=savedPath(id);
   return typeof window.HARU_ADAPTERS?.deleteSavedStory==='function'
     ? window.HARU_ADAPTERS.deleteSavedStory(id):request(path,{method:'DELETE'});
+}
+
+// 팀 샘플은 정적 파일로 제공하므로 STT 서버가 꺼져 있어도 읽을 수 있습니다.
+export async function loadTeamSampleText() {
+  const story = await request(new URL('./sample-story.json', import.meta.url));
+  return sampleStoryText(story);
 }
