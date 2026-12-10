@@ -41,7 +41,12 @@ jobs:
                           ignore=shutil.ignore_patterns(".DS_Store"))
 
           def adapt(text):
-              return text.replace("/static/app/", "./static/app/").replace(".mjs", ".js")
+              import re
+              return re.sub(
+                  r"(?:\.\./|\./|/)static/app/",
+                  "./static/app/",
+                  text
+              ).replace(".mjs", ".js")
 
           html = adapt((frontend / "templates" / "index.html").read_text(encoding="utf-8"))
           html = html.replace("연결 확인 중</span>", "화면 미리보기</span>")
