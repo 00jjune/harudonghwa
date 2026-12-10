@@ -15,11 +15,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -31,29 +29,45 @@ jobs:
         run: |
           python3 - <<'PY'
           import shutil
+          import re
           from pathlib import Path
 
           frontend = Path("FrontEnd/harudonghwa-frontend")
           site = Path("_site")
           assets = site / "static" / "app"
 
-          shutil.copytree(frontend / "static" / "app", assets,
-                          ignore=shutil.ignore_patterns(".DS_Store"))
+          shutil.copytree(
+              frontend / "static" / "app",
+              assets,
+              ignore=shutil.ignore_patterns(".DS_Store")
+          )
 
           def adapt(text):
-              import re
               return re.sub(
                   r"(?:\.\./|\./|/)static/app/",
                   "./static/app/",
                   text
               ).replace(".mjs", ".js")
 
-          html = adapt((frontend / "templates" / "index.html").read_text(encoding="utf-8"))
-          html = html.replace("연결 확인 중</span>", "화면 미리보기</span>")
-          (site / "index.html").write_text(html, encoding="utf-8")
+          html = adapt(
+              (frontend / "templates" / "index.html")
+              .read_text(encoding="utf-8")
+          )
+
+          html = html.replace(
+              "연결 확인 중</span>",
+              "화면 미리보기</span>"
+          )
+
+          (site / "index.html").write_text(
+              html, encoding="utf-8"
+          )
 
           for module in assets.glob("*.mjs"):
-              module.with_suffix(".js").write_text(adapt(module.read_text(encoding="utf-8")), encoding="utf-8")
+              module.with_suffix(".js").write_text(
+                  adapt(module.read_text(encoding="utf-8")),
+                  encoding="utf-8"
+              )
               module.unlink()
 
           preview_api = """\
@@ -69,22 +83,51 @@ jobs:
           };
 
           export async function sampleTranscript() {
-            const response = await fetch(new URL('./team-transcript.json', import.meta.url));
-            if (!response.ok) throw new Error('팀 샘플 글을 불러오지 못했어요.');
+            const response = await fetch(
+              new URL('./team-transcript.json', import.meta.url)
+            );
+            if (!response.ok)
+              throw new Error('팀 샘플 글을 불러오지 못했어요.');
+
             const { text } = await response.json();
-            if (typeof text !== 'string' || !text.trim()) throw new Error('팀 샘플 글이 비어 있어요.');
+
+            if (typeof text !== 'string' || !text.trim())
+              throw new Error('팀 샘플 글이 비어 있어요.');
+
             return text.trim();
           }
           """
-          (assets / "api.js").write_text(preview_api, encoding="utf-8")
+
+          (assets / "api.js").write_text(
+              preview_api, encoding="utf-8"
+          )
+
           (site / ".nojekyll").touch()
           PY
+
+      - name: Verify build files
+        run: |
+          test -f _site/index.html
+          ls -la _site
+          ls -la _site/static/app
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
+          name: github-pages
           path: _site
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages
