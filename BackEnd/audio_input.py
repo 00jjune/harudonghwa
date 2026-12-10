@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import os
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import quote
 
 import requests
 from fastapi import UploadFile
 
+
+logger = logging.getLogger(__name__)
 
 PROJECT_DIR = Path(__file__).resolve().parent
 DATA_DIR = PROJECT_DIR / "data"
@@ -24,6 +30,10 @@ ALLOWED_SUFFIXES = {
 }
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 DEFAULT_STT_API_URL = "https://work.soundmind.life:9000/runtime/v1/luxops/stt"
+SOUNDMIND_ASR_URL = "https://work.soundmind.life:9010"
+STT_REQUEST_TIMEOUT = 120
+STT_POLL_TIMEOUT = 120
+STT_POLL_INTERVAL = 2
 
 
 class AudioPipelineError(RuntimeError):
@@ -84,11 +94,139 @@ def preprocess_audio(source: Path) -> Path:
         [
             "ffmpeg", "-y", "-i", str(source), "-vn", "-ac", "1",
             "-ar", "16000", "-c:a", "pcm_s16le", "-af", audio_filter,
-            str(destination),
+            "-f", "wav", str(destination),
         ],
         "음성 전처리",
     )
     return destination
+
+
+def soundmind_number(value: object, field: str) -> float:
+    try:
+        number = float(value) if isinstance(value, (int, float)) else math.nan
+    except OverflowError:
+        number = math.nan
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise AudioPipelineError(f"SoundMind ASR 응답의 {field} 값이 유효한 숫자가 아닙니다.")
+    return number
+
+
+def soundmind_intervals(result: dict, field: str) -> list[dict]:
+    entries = result.get(field)
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        raise AudioPipelineError(f"SoundMind ASR 응답의 {field} 필드가 배열이 아닙니다.")
+
+    intervals = []
+    for index, entry in enumerate(entries):
+        path = f"result.results[0].{field}[{index}]"
+        if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+            raise AudioPipelineError(f"SoundMind ASR 응답의 {path}.text가 문자열이 아닙니다.")
+        start = soundmind_number(entry.get("start_time"), f"{path}.start_time")
+        end = soundmind_number(entry.get("end_time"), f"{path}.end_time")
+        if start < 0 or end < start:
+            raise AudioPipelineError(f"SoundMind ASR 응답의 {path} 시간 범위가 올바르지 않습니다.")
+        intervals.append({"text": entry["text"], "start": round(start, 3), "end": round(end, 3)})
+    return intervals
+
+
+def normalize_soundmind_result(payload: dict) -> dict:
+    job_result = payload.get("result")
+    if not isinstance(job_result, dict):
+        raise AudioPipelineError("SoundMind ASR 응답의 result 필드가 객체가 아닙니다.")
+    errors = job_result.get("errors")
+    if isinstance(errors, list) and errors:
+        raise AudioPipelineError(f"SoundMind ASR이 파일 처리 오류 {len(errors)}건을 반환했습니다.")
+    results = job_result.get("results")
+    if not isinstance(results, list) or len(results) != 1 or not isinstance(results[0], dict):
+        raise AudioPipelineError("SoundMind ASR 응답의 result.results에 단일 파일 결과가 필요합니다.")
+
+    result = results[0]
+    text = result.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise AudioPipelineError("SoundMind ASR 응답의 result.results[0].text가 비어 있거나 문자열이 아닙니다.")
+    normalized = {
+        "text": text,
+        "speech_segments": soundmind_intervals(result, "segments"),
+        "language": result.get("language"),
+        "stt_service": "soundmind-asr",
+        "diarization": "unknown",
+    }
+    for source, target in (("duration", "duration_seconds"), ("rtf", "rtf")):
+        value = result.get(source)
+        if value is not None:
+            normalized[target] = soundmind_number(value, f"result.results[0].{source}")
+    if "words" in result:
+        normalized["words"] = soundmind_intervals(result, "words")
+    return normalized
+
+
+def soundmind_response(response: requests.Response, expected_statuses: set[int]) -> dict:
+    if response.status_code not in expected_statuses:
+        raise AudioPipelineError(f"SoundMind ASR 요청 실패 (HTTP {response.status_code}).")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise AudioPipelineError("SoundMind ASR이 올바른 JSON을 반환하지 않았습니다.") from exc
+    if not isinstance(payload, dict):
+        raise AudioPipelineError("SoundMind ASR 응답이 JSON 객체가 아닙니다.")
+    status = str(payload.get("status", "")).strip().lower()
+    if status in {
+        "failed", "failure", "error", "cancelled", "canceled", "expired", "timeout", "timed_out",
+    }:
+        raise AudioPipelineError(f"SoundMind ASR 작업 실패 (상태: {status}).")
+    if payload.get("error"):
+        raise AudioPipelineError("SoundMind ASR이 작업 오류를 반환했습니다.")
+    return payload
+
+
+def call_soundmind_stt(audio_path: Path, params: dict, verify_tls: bool | str) -> dict:
+    api_key = os.getenv("STT_API_KEY", "").strip()
+    if not api_key:
+        raise AudioPipelineError("STT_API_KEY가 설정되지 않았습니다.")
+    headers = {"X-API-Key": api_key}
+
+    stage = "POST /v1/transcribe"
+    try:
+        with audio_path.open("rb") as audio_file:
+            response = requests.post(
+                f"{SOUNDMIND_ASR_URL}/v1/transcribe",
+                headers=headers,
+                data=params,
+                files={"files": (audio_path.name, audio_file, "audio/wav")},
+                timeout=STT_REQUEST_TIMEOUT,
+                verify=verify_tls,
+                allow_redirects=False,
+            )
+        payload = soundmind_response(response, {200, 201, 202})
+        job_id = payload.get("job_id")
+        if not isinstance(job_id, str) or not job_id.strip():
+            raise AudioPipelineError("SoundMind ASR 응답에 유효한 job_id가 없습니다.")
+        result_url = f"{SOUNDMIND_ASR_URL}/v1/jobs/{quote(job_id, safe='')}/result"
+        stage = "GET /v1/jobs/{job_id}/result"
+        deadline = time.monotonic() + STT_POLL_TIMEOUT
+        while (remaining := deadline - time.monotonic()) > 0:
+            response = requests.get(
+                result_url,
+                headers=headers,
+                timeout=remaining,
+                verify=verify_tls,
+                allow_redirects=False,
+            )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if response.status_code != 202:
+                return normalize_soundmind_result(soundmind_response(response, {200}))
+            time.sleep(min(STT_POLL_INTERVAL, remaining))
+        raise AudioPipelineError("SoundMind ASR 결과 대기 시간이 초과되었습니다.")
+    except requests.Timeout as exc:
+        raise AudioPipelineError(f"{stage} 요청 시간이 초과되었습니다.") from exc
+    except requests.RequestException as exc:
+        raise AudioPipelineError(f"{stage} 연결 실패 ({type(exc).__name__}).") from exc
+    except AudioPipelineError as exc:
+        raise AudioPipelineError(f"{stage}: {exc}") from exc
 
 
 def call_stt(
@@ -97,6 +235,29 @@ def call_stt(
     timestamps: bool = True,
     enable_diarization: bool = True,
 ) -> dict:
+    params = {
+        "language": "ko",
+        "silence_threshold": 800,
+        "timestamps": str(timestamps).lower(),
+        "enable_diarization": str(enable_diarization).lower(),
+    }
+    # 내부 CA 개발 환경에서는 TLS 검증을 끌 수 있습니다.
+    # 운영 환경에서는 STT_CA_BUNDLE에 CA 인증서 경로를 지정합니다.
+    ca_bundle = os.getenv("STT_CA_BUNDLE", "").strip()
+    verify_tls: bool | str = ca_bundle or env_flag("STT_VERIFY_TLS", default=False)
+    backend = os.getenv("STT_BACKEND", "soundmind").strip().lower()
+    try:
+        if backend == "soundmind":
+            return call_soundmind_stt(audio_path, params, verify_tls)
+        if backend == "runtime":
+            return call_runtime_stt(audio_path, params, verify_tls)
+        raise AudioPipelineError("STT_BACKEND는 soundmind 또는 runtime이어야 합니다.")
+    except AudioPipelineError as exc:
+        logger.error("STT 처리 실패: %s", exc)
+        raise
+
+
+def call_runtime_stt(audio_path: Path, params: dict, verify_tls: bool | str) -> dict:
     # 교수님이 제공한 Runtime REST API로 STT와 화자 분리를 함께 요청합니다.
     api_url = os.getenv("STT_API_URL", "").strip() or DEFAULT_STT_API_URL
     api_key = os.getenv("VOICEAI_API_KEY", "").strip()
@@ -104,19 +265,6 @@ def call_stt(
         raise AudioPipelineError("VOICEAI_API_KEY가 설정되지 않았습니다.")
 
     headers = {"Authorization": f"Bearer {api_key}"}
-    params = {
-    "language": "ko",
-    "silence_threshold": 800,
-    "timestamps": str(timestamps).lower(),
-    "enable_diarization": str(enable_diarization).lower(),
-    }
-
-
-    # 내부 CA 개발 환경에서는 TLS 검증을 끌 수 있습니다.
-    # 운영 환경에서는 STT_CA_BUNDLE에 CA 인증서 경로를 지정합니다.
-    ca_bundle = os.getenv("STT_CA_BUNDLE", "").strip()
-    verify_tls: bool | str = ca_bundle or env_flag("STT_VERIFY_TLS", default=False)
-
     try:
         with audio_path.open("rb") as audio_file:
             response = requests.post(
@@ -124,11 +272,11 @@ def call_stt(
                 headers=headers,
                 params=params,
                 files={"file": (audio_path.name, audio_file, "audio/wav")},
-                timeout=120,
+                timeout=STT_REQUEST_TIMEOUT,
                 verify=verify_tls,
             )
     except requests.RequestException as exc:
-        raise AudioPipelineError(f"STT API 연결 실패: {exc}") from exc
+        raise AudioPipelineError(f"Runtime STT 연결 실패 ({type(exc).__name__}).") from exc
 
     if response.status_code != 200:
         error_messages = {
@@ -138,16 +286,14 @@ def call_stt(
             422: "STT 서버가 음성 파일을 해석하지 못했습니다.",
         }
         message = error_messages.get(response.status_code, "STT API 호출에 실패했습니다.")
-        raise AudioPipelineError(
-            f"{message} HTTP {response.status_code}: {response.text[:500]}"
-        )
+        raise AudioPipelineError(f"{message} HTTP {response.status_code}.")
 
     try:
         result = response.json()
     except ValueError as exc:
         raise AudioPipelineError("STT API가 JSON이 아닌 응답을 반환했습니다.") from exc
 
-    if not isinstance(result.get("text"), str):
+    if not isinstance(result, dict) or not isinstance(result.get("text"), str):
         raise AudioPipelineError("STT 응답에 text 필드가 없습니다.")
     return result
 
@@ -210,7 +356,7 @@ def build_transcript(result: dict, original_filename: str | None) -> dict:
     if not full_text:
         raise AudioPipelineError("STT 인식 결과가 비어 있습니다.")
 
-    return {
+    transcript = {
         "schema_version": "1.0",
         "source_audio": original_filename,
         "text": full_text,
@@ -220,13 +366,16 @@ def build_transcript(result: dict, original_filename: str | None) -> dict:
             "sample_rate": 16000,
             "channels": 1,
             "noise_reduction": "ffmpeg-afftdn-mild",
-            "stt_service": "luxops.stt",
-            "diarization": "runtime-api",
+            "stt_service": result.get("stt_service", "luxops.stt"),
+            "diarization": result.get("diarization", "runtime-api"),
             "language": result.get("language"),
             "duration_seconds": result.get("duration_seconds"),
             "rtf": result.get("rtf"),
         },
     }
+    if result.get("stt_service") == "soundmind-asr" and "words" in result:
+        transcript["words"] = result["words"]
+    return transcript
 
 
 def save_transcript(transcript: dict, destination: Path = TRANSCRIPT_PATH) -> None:
